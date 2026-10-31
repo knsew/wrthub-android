@@ -28,11 +28,9 @@ import com.whykangkang.wrthub.manager.HomeMetricsConfig;
 import com.whykangkang.wrthub.manager.LocaleManager;
 import com.whykangkang.wrthub.manager.RouterDeviceManager;
 import com.whykangkang.wrthub.manager.SettingsManager;
-import com.whykangkang.wrthub.manager.UpdateChecker;
 import com.whykangkang.wrthub.model.RouterDevice;
 import com.whykangkang.wrthub.ui.MainActivity;
 import com.whykangkang.wrthub.ui.login.AddEditDeviceActivity;
-import com.whykangkang.wrthub.ui.common.UpdatePrompt;
 import com.whykangkang.wrthub.ui.login.DeviceListActivity;
 import com.whykangkang.wrthub.ui.web.WebAccessActivity;
 
@@ -223,9 +221,6 @@ public class SettingsFragment extends Fragment {
         otherRows.removeAllViews();
         otherRows.addView(actionRow(R.string.set_about, R.color.label_primary, this::showAbout));
         otherRows.addView(separator());
-        otherRows.addView(actionRow(R.string.set_check_update, R.color.label_primary,
-                this::checkUpdate));
-        otherRows.addView(separator());
         otherRows.addView(actionRow(R.string.set_web_access, R.color.label_primary,
                 this::openWebAccess));
         otherRows.addView(separator());
@@ -254,38 +249,6 @@ public class SettingsFragment extends Fragment {
                 .setMessage(getString(R.string.about_full, version, build))
                 .setPositiveButton(R.string.ok, null)
                 .show();
-    }
-
-    /**
-     * 「检测更新」:拉取 whykangkang.com 上的版本 JSON,与本地 versionCode 比对。
-     * 与启动时的自动检测不同,这里是用户主动点的,所以「已是最新」和失败都要给反馈。
-     * 有新版本时的弹窗与下载跳转复用 {@link UpdatePrompt}。
-     */
-    private void checkUpdate() {
-        androidx.appcompat.app.AlertDialog progress = new MaterialAlertDialogBuilder(requireContext())
-                .setMessage(R.string.update_checking)
-                .setCancelable(false)
-                .show();
-        UpdateChecker.check(requireContext(), new UpdateChecker.Callback() {
-            @Override
-            public void onResult(UpdateChecker.UpdateInfo info) {
-                if (!isAdded()) return;
-                progress.dismiss();
-                if (info == null) {
-                    alert(getString(R.string.update_latest,
-                            UpdateChecker.currentVersionName(requireContext())));
-                } else {
-                    UpdatePrompt.show(requireActivity(), info);
-                }
-            }
-
-            @Override
-            public void onFailure(String message) {
-                if (!isAdded()) return;
-                progress.dismiss();
-                alert(getString(R.string.update_failed, message));
-            }
-        });
     }
 
     private void openWebAccess() {

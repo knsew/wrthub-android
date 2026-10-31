@@ -7,7 +7,6 @@ import android.os.Looper;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 
-import androidx.annotation.StringRes;
 import androidx.security.crypto.EncryptedSharedPreferences;
 import androidx.security.crypto.MasterKey;
 
@@ -37,10 +36,11 @@ import okhttp3.Response;
  * 终端 AI 助手,对应 iOS Services/AIAssistant.swift。
  *
  * 把「帮我改主机名」这类自然语言转成 OpenWrt 命令,交给用户确认后再执行。
- * 使用 DeepSeek 的 OpenAI 兼容接口 {@code /chat/completions}:
+ * 使用用户自己配置的本地 LLM 服务的 OpenAI 兼容接口 {@code /chat/completions}
+ * (与官方云端服务脱离,代码里不再内置任何厂商地址,地址与模型名都在设置里填):
  *  - 输出用 JSON 模式(response_format: json_object)。它**不按 schema 强约束**,
- *    官方要求提示词里出现 "json" 并给出样例,所以解析时要自己兜底校验;
- *  - Key 校验用只读的 {@code GET /models},不生成 token,不花钱。
+ *    要求提示词里出现 "json" 并给出样例,所以解析时要自己兜底校验;
+ *  - 服务连通性校验用只读的 {@code GET /models},不生成 token。
  *
  * 系统提示词放在 assets/ai_system_prompt.txt,与 iOS 完全一致。
  *
@@ -48,38 +48,22 @@ import okhttp3.Response;
  */
 public final class AiAssistant {
 
-    public static final String PROVIDER_NAME = "DeepSeek";
-    private static final String ENDPOINT = "https://api.deepseek.com";
+    public static final String PROVIDER_NAME = "Local LLM";
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
 
     private static final String PREFS = "wrthub_ai";
     private static final String PREFS_SECURE = "wrthub_ai_secure";
     private static final String KEY_ENABLED = "ai.enabled";
-    private static final String KEY_MODEL = "ai.deepseek.model";
-    private static final String KEY_API_KEY = "deepseek-api-key";
-
-    /** DeepSeek 可选模型:V4 Pro 推理更强,Flash 更快更便宜 */
-    public enum Model {
-        PRO("deepseek-v4-pro", R.string.ai_model_pro, "V4 Pro"),
-        FLASH("deepseek-flash", R.string.ai_model_flash, "Flash");
-
-        public final String id;
-        @StringRes
-        public final int labelRes;
-        /** AI 面板标题旁的短名 */
-        public final String shortName;
-
-        Model(String id, int labelRes, String shortName) {
-            this.id = id;
-            this.labelRes = labelRes;
-            this.shortName = shortName;
-        }
-    }
+    /** 设置里填的本地 LLM 服务地址,如 http://192.168.1.10:8000/v1(末尾斜杠会被去掉) */
+    private static final String KEY_BASE_URL = "ai.base_url";
+    /** 设置里填的模型名,原样发给服务端的 /chat/completions */
+    private static final String KEY_MODEL = "ai.model";
+    private static final String KEY_API_KEY = "ai.api_key";
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
-            // V4 Pro 会先推理再回答,可能要几十秒,给足超时
+            // 本地大模型先推理再回答,可能要几十秒,给足超时
             .readTimeout(180, TimeUnit.SECONDS)
             .build();
 
@@ -117,21 +101,45 @@ public final class AiAssistant {
         }
     }
 
-    /** 只有 Key 校验通过后才会被置为 true */
+    /** 只有服务地址与模型都填好、且连通性校验通过后才会被置为 true */
     public static boolean isEnabled(Context c) {
-        return prefs(c).getBoolean(KEY_ENABLED, false) && apiKey(c) != null;
+        return prefs(c).getBoolean(KEY_ENABLED, false)
+                && baseUrl(c) != null && !model(c).isEmpty();
     }
 
-    /** 校验通过后调用 */
-    public static void enable(Context c, String key) {
-        securePrefs(c).edit().putString(KEY_API_KEY, key).apply();
-        prefs(c).edit().putBoolean(KEY_ENABLED, true).apply();
+    /** 校验通过后调用;Key 可空(本地服务不一定要求鉴权) */
+    public static void enable(Context c, String baseUrl, String model, String key) {
+        if (key == null || key.isEmpty()) {
+            securePrefs(c).edit().remove(KEY_API_KEY).apply();
+        } else {
+            securePrefs(c).edit().putString(KEY_API_KEY, key).apply();
+        }
+        prefs(c).edit()
+                .putString(KEY_BASE_URL, normalizeBaseUrl(baseUrl))
+                .putString(KEY_MODEL, model == null ? "" : model.trim())
+                .putBoolean(KEY_ENABLED, true)
+                .apply();
     }
 
-    /** 关闭时删掉 Key,不在手机上留着能花钱的钥匙 */
+    /** 关闭时删掉 Key,不在手机上留着钥匙;服务地址与模型保留,重开时不用重填 */
     public static void disable(Context c) {
         securePrefs(c).edit().remove(KEY_API_KEY).apply();
         prefs(c).edit().putBoolean(KEY_ENABLED, false).apply();
+    }
+
+    /** 设置里填的服务地址(已去掉末尾斜杠);未填返回 null */
+    public static String baseUrl(Context c) {
+        String url = prefs(c).getString(KEY_BASE_URL, null);
+        if (url == null) return null;
+        url = normalizeBaseUrl(url);
+        return url.isEmpty() ? null : url;
+    }
+
+    private static String normalizeBaseUrl(String url) {
+        if (url == null) return "";
+        url = url.trim();
+        while (url.endsWith("/")) url = url.substring(0, url.length() - 1);
+        return url;
     }
 
     public static String apiKey(Context c) {
@@ -139,21 +147,21 @@ public final class AiAssistant {
         return key == null || key.isEmpty() ? null : key;
     }
 
-    /** 设置页里显示用:sk-abcd…WXYZ */
+    /** 设置页里显示用:sk-abcd…WXYZ;未设置返回 null */
     public static String maskedKey(Context c) {
         String key = apiKey(c);
         if (key == null || key.length() <= 12) return null;
         return key.substring(0, 7) + "…" + key.substring(key.length() - 4);
     }
 
-    public static Model model(Context c) {
-        String id = prefs(c).getString(KEY_MODEL, Model.FLASH.id);
-        for (Model m : Model.values()) if (m.id.equals(id)) return m;
-        return Model.FLASH;
+    /** 设置里填的模型名;未填返回空串 */
+    public static String model(Context c) {
+        String id = prefs(c).getString(KEY_MODEL, "");
+        return id == null ? "" : id.trim();
     }
 
-    public static void setModel(Context c, Model model) {
-        prefs(c).edit().putString(KEY_MODEL, model.id).apply();
+    public static void setModel(Context c, String model) {
+        prefs(c).edit().putString(KEY_MODEL, model == null ? "" : model.trim()).apply();
     }
 
     // =====================================================================
@@ -163,7 +171,7 @@ public final class AiAssistant {
     public static final class AiError {
         public enum Kind {
             INVALID_KEY, PERMISSION_DENIED, RATE_LIMITED, INSUFFICIENT_BALANCE, OVERLOADED,
-            REFUSED, TRUNCATED, BAD_RESPONSE, SERVER, NETWORK
+            REFUSED, TRUNCATED, BAD_RESPONSE, SERVER, NETWORK, CONFIG
         }
 
         public final Kind kind;
@@ -193,6 +201,8 @@ public final class AiAssistant {
             switch (kind) {
                 case INVALID_KEY:
                     return c.getString(R.string.ai_err_invalid_key);
+                case CONFIG:
+                    return c.getString(R.string.ai_err_config);
                 case PERMISSION_DENIED:
                     return c.getString(R.string.ai_err_permission);
                 case RATE_LIMITED:
@@ -225,13 +235,14 @@ public final class AiAssistant {
     // 校验 Key
     // =====================================================================
 
-    /** 用「列出模型」接口验证 Key。只读,不产生费用。 */
-    public static void validate(String key, Callback<Void> cb) {
-        Request request = new Request.Builder()
-                .url(ENDPOINT + "/models")
-                .header("Authorization", "Bearer " + key)
-                .get()
-                .build();
+    /** 用「列出模型」接口验证服务地址是否连通。只读,不生成 token。
+     * Key 可空:本地服务不要求鉴权时不带 Authorization 头。 */
+    public static void validate(String baseUrl, String key, Callback<Void> cb) {
+        Request.Builder builder = new Request.Builder()
+                .url(normalizeBaseUrl(baseUrl) + "/models")
+                .get();
+        if (key != null && !key.isEmpty()) builder.header("Authorization", "Bearer " + key);
+        Request request = builder.build();
         CLIENT.newBuilder().readTimeout(20, TimeUnit.SECONDS).build()
                 .newCall(request).enqueue(new okhttp3.Callback() {
                     @Override
@@ -385,18 +396,20 @@ public final class AiAssistant {
         return sb.append("</execution_results>").toString();
     }
 
-    /** 把整段对话发给 DeepSeek,拿回下一步:回答 / 命令方案 / 执行结果总结。 */
+    /** 把整段对话发给本地 LLM,拿回下一步:回答 / 命令方案 / 执行结果总结。 */
     /**
      * @param autoRun 自动模式开着 —— 命令会不经确认直接执行(高风险的除外),
      *                提示词里要让 AI 知道,出方案时更保守、风险等级标得更严
      */
     public static void respond(Context context, List<Turn> conversation, boolean autoRun,
                                Callback<Plan> cb) {
-        String key = apiKey(context);
-        if (key == null) {
-            MAIN.post(() -> cb.onFailure(AiError.of(AiError.Kind.INVALID_KEY)));
+        String baseUrl = baseUrl(context);
+        String model = model(context);
+        if (baseUrl == null || model.isEmpty()) {
+            MAIN.post(() -> cb.onFailure(AiError.of(AiError.Kind.CONFIG)));
             return;
         }
+        String key = apiKey(context);
         JsonArray messages = new JsonArray();
         JsonObject system = new JsonObject();
         system.addProperty("role", "system");
@@ -411,18 +424,18 @@ public final class AiAssistant {
             messages.add(m);
         }
         JsonObject body = new JsonObject();
-        body.addProperty("model", model(context).id);
+        body.addProperty("model", model);
         body.addProperty("max_tokens", 8000);
         JsonObject format = new JsonObject();
         format.addProperty("type", "json_object");
         body.add("response_format", format);
         body.add("messages", messages);
 
-        Request request = new Request.Builder()
-                .url(ENDPOINT + "/chat/completions")
-                .header("Authorization", "Bearer " + key)
-                .post(RequestBody.create(body.toString(), JSON))
-                .build();
+        Request.Builder builder = new Request.Builder()
+                .url(baseUrl + "/chat/completions")
+                .post(RequestBody.create(body.toString(), JSON));
+        if (key != null) builder.header("Authorization", "Bearer " + key);
+        Request request = builder.build();
         CLIENT.newCall(request).enqueue(new okhttp3.Callback() {
             @Override
             public void onFailure(Call call, IOException e) {
@@ -508,7 +521,7 @@ public final class AiAssistant {
     // 私有
     // =====================================================================
 
-    /** 按状态码归类(DeepSeek 文档):401 Key 错、402 余额不足、429 限流、500/503 繁忙 */
+    /** 按状态码归类(OpenAI 兼容接口通用含义):401 Key 错、402 余额不足、429 限流、500/503 繁忙 */
     private static AiError mapStatus(int code, String body) {
         switch (code) {
             case 401:

@@ -134,7 +134,7 @@ public class TerminalAiSheet {
 
     public void show() {
         // 设置里可能换了模型
-        providerTag.setText(AiAssistant.PROVIDER_NAME + " · " + AiAssistant.model(activity).shortName);
+        providerTag.setText(AiAssistant.PROVIDER_NAME + " · " + AiAssistant.model(activity));
         dialog.show();
         if (!busy) input.requestFocus();
     }
@@ -177,7 +177,7 @@ public class TerminalAiSheet {
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // 标题行:✦ AI 助手 [DeepSeek · V4 Pro]      [新对话]
+        // 标题行:✦ AI 助手 [Local LLM · 模型名]      [新对话]
         LinearLayout titleRow = horizontal();
         TextView title = text(activity.getString(R.string.ai_panel_title), 20, Color.WHITE, true);
         titleRow.addView(title);

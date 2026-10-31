@@ -7,7 +7,6 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -20,10 +19,12 @@ import com.whykangkang.wrthub.R;
 import com.whykangkang.wrthub.api.AiAssistant;
 
 /**
- * 设置 → AI 助手,对应 iOS AISettingsViewController。
+ * 设置 → AI 助手。
  *
- * 使用 DeepSeek。打开开关时要求填 API Key,**校验通过才真正开启**;
- * 校验失败开关弹回关闭。关闭时删除保存的 Key。
+ * 使用用户自己配置的本地 LLM 服务(OpenAI 兼容接口),不再内置云端厂商地址。
+ * 打开开关时要求填服务地址与模型名,**校验通过才真正开启**;
+ * API Key 可选,本地服务不要求鉴权时留空即可。关闭时删除保存的 Key,
+ * 服务地址与模型保留,重开时不用重填。
  */
 public class AiSettingsActivity extends AppCompatActivity {
 
@@ -71,9 +72,9 @@ public class AiSettingsActivity extends AppCompatActivity {
             toggle.setChecked(enabled);
             toggle.setOnCheckedChangeListener((b, checked) -> {
                 if (checked) {
-                    // 先弹回去,等 Key 校验通过再真正打开
+                    // 先弹回去,等配置校验通过再真正打开
                     b.setChecked(false);
-                    promptKey(null, null);
+                    promptConfig(null);
                 } else {
                     confirmDisable();
                 }
@@ -83,18 +84,18 @@ public class AiSettingsActivity extends AppCompatActivity {
         if (!enabled) return;
 
         rows.addView(separator());
-        rows.addView(valueRow(getString(R.string.ai_model),
-                getString(AiAssistant.model(this).labelRes), true, this::chooseModel));
+        rows.addView(valueRow(getString(R.string.ai_base_url),
+                AiAssistant.baseUrl(this), true, () -> promptConfig(null)));
         rows.addView(separator());
-        View keyRow = valueRow(getString(R.string.ai_api_key), AiAssistant.maskedKey(this), false, null);
+        rows.addView(valueRow(getString(R.string.ai_model),
+                AiAssistant.model(this), true, () -> promptConfig(null)));
+        rows.addView(separator());
+        String masked = AiAssistant.maskedKey(this);
+        View keyRow = valueRow(getString(R.string.ai_api_key),
+                masked == null ? getString(R.string.ai_key_not_set) : masked,
+                true, () -> promptConfig(null));
         ((TextView) keyRow.findViewById(R.id.row_value)).setTypeface(Typeface.MONOSPACE);
         rows.addView(keyRow);
-        rows.addView(separator());
-        View change = valueRow(getString(R.string.ai_change_key), "", false,
-                // 更换 Key 同样要先校验;失败时保留原来的 Key 不动
-                () -> promptKey(null, null));
-        ((TextView) change.findViewById(R.id.row_label)).setTextColor(getColor(R.color.ios_blue));
-        rows.addView(change);
     }
 
     private View valueRow(String label, String value, boolean chevron, Runnable onClick) {
@@ -125,48 +126,72 @@ public class AiSettingsActivity extends AppCompatActivity {
     }
 
     // =====================================================================
-    // Key
+    // 配置
     // =====================================================================
 
-    private void promptKey(String prefill, String error) {
-        EditText field = new EditText(this);
-        field.setHint("sk-...");
-        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        field.setSingleLine(true);
-        if (prefill != null) field.setText(prefill);
-        FrameLayout box = new FrameLayout(this);
+    /** 三个输入框一次填完:服务地址与模型必填,Key 可空。Key 留空时沿用已保存的 Key。 */
+    private void promptConfig(String error) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(4), dp(20), 0);
-        box.addView(field);
 
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.ai_enter_key_title)
-                .setMessage(error != null ? error : getString(R.string.ai_key_hint))
+        EditText baseField = new EditText(this);
+        baseField.setHint(R.string.ai_base_url_hint);
+        baseField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        baseField.setSingleLine(true);
+        if (AiAssistant.baseUrl(this) != null) baseField.setText(AiAssistant.baseUrl(this));
+        box.addView(baseField);
+
+        EditText modelField = new EditText(this);
+        modelField.setHint(R.string.ai_model_hint);
+        modelField.setSingleLine(true);
+        modelField.setText(AiAssistant.model(this));
+        box.addView(modelField);
+
+        boolean hasKey = AiAssistant.apiKey(this) != null;
+        EditText keyField = new EditText(this);
+        keyField.setHint(hasKey ? R.string.ai_key_keep : R.string.ai_key_hint_optional);
+        keyField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        keyField.setSingleLine(true);
+        box.addView(keyField);
+
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.ai_config_title)
                 .setView(box)
                 .setNegativeButton(R.string.action_cancel, null)
                 .setPositiveButton(R.string.ai_verify_enable, (d, w) -> {
-                    String key = field.getText().toString().trim();
-                    if (key.isEmpty()) {
-                        promptKey(null, getString(R.string.ai_key_empty));
+                    String base = baseField.getText().toString().trim();
+                    String model = modelField.getText().toString().trim();
+                    String keyText = keyField.getText().toString().trim();
+                    if (base.isEmpty()) {
+                        promptConfig(getString(R.string.ai_base_url_empty));
                         return;
                     }
-                    validate(key);
-                })
-                .show();
-        field.requestFocus();
+                    if (model.isEmpty()) {
+                        promptConfig(getString(R.string.ai_model_empty));
+                        return;
+                    }
+                    // Key 留空 = 沿用已保存的 Key(没有则是不设 Key)
+                    String key = keyText.isEmpty() ? AiAssistant.apiKey(this) : keyText;
+                    validate(base, model, key);
+                });
+        if (error != null) builder.setMessage(error);
+        builder.show();
+        baseField.requestFocus();
     }
 
-    private void validate(String key) {
+    private void validate(String base, String model, String key) {
         boolean wasEnabled = AiAssistant.isEnabled(this);
         validating = true;
         render();
-        AiAssistant.validate(key, new AiAssistant.Callback<Void>() {
+        AiAssistant.validate(base, key, new AiAssistant.Callback<Void>() {
             @Override
             public void onSuccess(Void result) {
                 validating = false;
-                AiAssistant.enable(AiSettingsActivity.this, key);
+                AiAssistant.enable(AiSettingsActivity.this, base, model, key);
                 if (isFinishing()) return;
                 render();
-                alert(getString(wasEnabled ? R.string.ai_key_changed : R.string.ai_enabled_done));
+                alert(getString(wasEnabled ? R.string.ai_config_saved : R.string.ai_enabled_done));
             }
 
             @Override
@@ -175,30 +200,11 @@ public class AiSettingsActivity extends AppCompatActivity {
                 if (isFinishing()) return;
                 // 失败时不动原来的设置
                 render();
-                // 带着原来填的内容重新弹,免得要重新粘贴
-                promptKey(key, getString(R.string.ai_verify_failed,
+                // 重新弹配置框,免得要重新填地址和模型
+                promptConfig(getString(R.string.ai_verify_failed,
                         error.message(AiSettingsActivity.this)));
             }
         });
-    }
-
-    private void chooseModel() {
-        AiAssistant.Model[] models = AiAssistant.Model.values();
-        CharSequence[] labels = new CharSequence[models.length];
-        int current = 0;
-        for (int i = 0; i < models.length; i++) {
-            labels[i] = getString(models[i].labelRes);
-            if (models[i] == AiAssistant.model(this)) current = i;
-        }
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.ai_choose_model)
-                .setSingleChoiceItems(labels, current, (d, which) -> {
-                    d.dismiss();
-                    AiAssistant.setModel(this, models[which]);
-                    render();
-                })
-                .setNegativeButton(R.string.action_cancel, null)
-                .show();
     }
 
     private void confirmDisable() {
