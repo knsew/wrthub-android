@@ -17,30 +17,34 @@ import com.google.android.material.switchmaterial.SwitchMaterial;
 import com.whykangkang.wrthub.R;
 import com.whykangkang.wrthub.api.ApiCallback;
 import com.whykangkang.wrthub.api.ApiError;
-import com.whykangkang.wrthub.api.EqosApi;
+import com.whykangkang.wrthub.api.EqosplusApi;
 import com.whykangkang.wrthub.api.OpenWrtApi;
 import com.whykangkang.wrthub.model.ConnectedDevice;
-import com.whykangkang.wrthub.model.EqosDevice;
-import com.whykangkang.wrthub.model.EqosGlobal;
+import com.whykangkang.wrthub.model.EqosplusDevice;
+import com.whykangkang.wrthub.model.EqosplusGlobal;
 import com.whykangkang.wrthub.ui.devices.ConnectedDeviceLoader;
 import com.whykangkang.wrthub.util.NetworkUtils;
 
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 /**
- * 设备限速(luci-app-eqos),对应 iOS DeviceRateLimitViewController。
+ * 设备限速(luci-app-eqosplus),替代已不在 SZOP 上的 luci-app-eqos。
  *
- *  - 总开关 + WAN 总带宽(eqos 靠它算 HTB 根队列,填错所有限速都不准)
+ *  - 总开关 + WAN 总带宽 + 绑定接口(只展示)
  *  - 每台设备一条上/下行上限,可从已连接设备里挑,省得手打 IP
+ *  - eqosplus 的三个特殊点:mac 字段实际是 IP 或 IP 区间(标签写「IP / IP 段」);
+ *    上下行单位 Mbit/s 且允许小数(按字符串存取);改完必须重启 eqosplus 重建
+ *    qdisc 才生效(由 EqosplusApi 的 apply 链路处理)
+ *  - 时段窗口(timestart/timeend/week)一期不做时间编辑,编辑时原样写回
  */
 public class DeviceRateLimitActivity extends AppCompatActivity {
 
-    private EqosGlobal global = EqosGlobal.defaults();
-    private final List<EqosDevice> devices = new ArrayList<>();
+    private EqosplusGlobal global = EqosplusGlobal.defaults();
+    private String globalSection = "";
+    private final List<EqosplusDevice> devices = new ArrayList<>();
     private boolean loaded;
 
     private SwipeRefreshLayout refresh;
@@ -71,11 +75,12 @@ public class DeviceRateLimitActivity extends AppCompatActivity {
     // =====================================================================
 
     private void loadSettings() {
-        EqosApi.getSettings(new ApiCallback<EqosApi.EqosSettings>() {
+        EqosplusApi.getSettings(new ApiCallback<EqosplusApi.EqosplusSettings>() {
             @Override
-            public void onSuccess(EqosApi.EqosSettings settings) {
+            public void onSuccess(EqosplusApi.EqosplusSettings settings) {
                 refresh.setRefreshing(false);
                 global = settings.global;
+                globalSection = settings.globalSection;
                 devices.clear();
                 devices.addAll(settings.devices);
                 loaded = true;
@@ -95,7 +100,7 @@ public class DeviceRateLimitActivity extends AppCompatActivity {
         });
     }
 
-    /** uci 读不到 eqos 配置,最常见的原因是插件没装 */
+    /** uci 读不到 eqosplus 配置,最常见的原因是插件没装 */
     private String friendlyMessage(ApiError error) {
         if (error.getType() == ApiError.Type.CONFIG_NOT_FOUND) {
             return getString(R.string.eqos_not_configured);
@@ -119,7 +124,8 @@ public class DeviceRateLimitActivity extends AppCompatActivity {
         suppressSwitchCallback = false;
         toggle.setOnCheckedChangeListener((btn, checked) -> {
             if (suppressSwitchCallback) return;
-            EqosGlobal next = new EqosGlobal(checked, global.download, global.upload);
+            EqosplusGlobal next = new EqosplusGlobal(checked,
+                    global.download, global.upload, global.ifname);
             saveGlobal(next, ok -> {
                 if (!ok) {
                     suppressSwitchCallback = true;
@@ -133,6 +139,15 @@ public class DeviceRateLimitActivity extends AppCompatActivity {
         globalContainer.addView(bandwidthRow(true));
         globalContainer.addView(separator());
         globalContainer.addView(bandwidthRow(false));
+        if (global.ifname != null && !global.ifname.isEmpty()) {
+            globalContainer.addView(separator());
+            View ifaceRow = LayoutInflater.from(this)
+                    .inflate(R.layout.view_value_row, globalContainer, false);
+            ((TextView) ifaceRow.findViewById(R.id.row_label))
+                    .setText(R.string.eqos_ifname);
+            ((TextView) ifaceRow.findViewById(R.id.row_value)).setText(global.ifname);
+            globalContainer.addView(ifaceRow);
+        }
 
         devicesContainer.removeAllViews();
         if (devices.isEmpty()) {
@@ -164,7 +179,7 @@ public class DeviceRateLimitActivity extends AppCompatActivity {
         return row;
     }
 
-    private View deviceRow(EqosDevice device) {
+    private View deviceRow(EqosplusDevice device) {
         View row = LayoutInflater.from(this)
                 .inflate(R.layout.item_samba_share, devicesContainer, false);
         TextView name = row.findViewById(R.id.share_name);
@@ -174,9 +189,9 @@ public class DeviceRateLimitActivity extends AppCompatActivity {
                 : getString(R.string.eqos_disabled_suffix, device.displayName()));
         name.setTextColor(getColor(device.enabled
                 ? R.color.label_primary : R.color.label_secondary));
-        String ipPart = device.displayName().equals(device.ip) ? "" : device.ip + "   ";
-        detail.setText(String.format(Locale.US, "%s↓ %d  ↑ %d Mbit/s",
-                ipPart, device.download, device.upload));
+        String addrPart = device.displayName().equals(device.address)
+                ? "" : device.address + "   ";
+        detail.setText(addrPart + "↓ " + device.download + "  ↑ " + device.upload + " Mbit/s");
         row.setOnClickListener(v -> editDevice(device, false));
         row.setOnLongClickListener(v -> {
             confirmDelete(device);
@@ -190,21 +205,22 @@ public class DeviceRateLimitActivity extends AppCompatActivity {
     // =====================================================================
 
     private void editBandwidth(boolean isDownload) {
-        int current = isDownload ? global.download : global.upload;
-        EditText input = numberInput(String.valueOf(current));
+        String current = isDownload ? global.download : global.upload;
+        EditText input = decimalInput(current);
         new MaterialAlertDialogBuilder(this)
                 .setTitle(isDownload ? R.string.eqos_wan_down : R.string.eqos_wan_up)
                 .setMessage(R.string.eqos_bandwidth_hint)
                 .setView(wrap(input))
                 .setPositiveButton(R.string.ok, (d, w) -> {
-                    int value = parseInt(input.getText().toString());
+                    double value = parseDouble(input.getText().toString());
                     if (value <= 0) {
                         error(getString(R.string.eqos_positive_required));
                         return;
                     }
-                    EqosGlobal next = new EqosGlobal(global.enabled,
-                            isDownload ? value : global.download,
-                            isDownload ? global.upload : value);
+                    EqosplusGlobal next = new EqosplusGlobal(global.enabled,
+                            isDownload ? input.getText().toString().trim() : global.download,
+                            isDownload ? global.upload : input.getText().toString().trim(),
+                            global.ifname);
                     saveGlobal(next, ok -> {
                     });
                 })
@@ -216,8 +232,8 @@ public class DeviceRateLimitActivity extends AppCompatActivity {
         void onDone(boolean ok);
     }
 
-    private void saveGlobal(EqosGlobal next, Done done) {
-        EqosApi.saveGlobal(next, new ApiCallback<Boolean>() {
+    private void saveGlobal(EqosplusGlobal next, Done done) {
+        EqosplusApi.saveGlobal(next, globalSection, new ApiCallback<Boolean>() {
             @Override
             public void onSuccess(Boolean ok) {
                 global = next;
@@ -261,7 +277,7 @@ public class DeviceRateLimitActivity extends AppCompatActivity {
                 .load(all -> {
                     // 已经限速过的不再列出来
                     Set<String> limited = new HashSet<>();
-                    for (EqosDevice d : devices) limited.add(d.ip);
+                    for (EqosplusDevice d : devices) limited.add(d.address);
                     List<ConnectedDevice> candidates = new ArrayList<>();
                     for (ConnectedDevice d : all) {
                         if (d.ipAddress == null || limited.contains(d.ipAddress)) continue;
@@ -282,8 +298,8 @@ public class DeviceRateLimitActivity extends AppCompatActivity {
                             .setTitle(R.string.eqos_pick_title)
                             .setItems(labels, (dialog, which) -> {
                                 ConnectedDevice d = candidates.get(which);
-                                EqosDevice prefilled = new EqosDevice();
-                                prefilled.ip = d.ipAddress;
+                                EqosplusDevice prefilled = new EqosplusDevice();
+                                prefilled.address = d.ipAddress;
                                 prefilled.comment = d.getPrimaryTitle().equals(d.ipAddress)
                                         ? "" : d.getPrimaryTitle();
                                 editDevice(prefilled, true);
@@ -294,7 +310,7 @@ public class DeviceRateLimitActivity extends AppCompatActivity {
     }
 
     /** existing == null 表示手动新增;creating 用于区分「从连接设备预填」也是新增 */
-    private void editDevice(EqosDevice existing, boolean creating) {
+    private void editDevice(EqosplusDevice existing, boolean creating) {
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         int pad = dp(20);
@@ -302,45 +318,53 @@ public class DeviceRateLimitActivity extends AppCompatActivity {
 
         EditText comment = textInput(getString(R.string.eqos_comment_hint),
                 existing != null ? existing.comment : "");
-        EditText ip = textInput(getString(R.string.eqos_ip_hint),
-                existing != null ? existing.ip : "");
-        // 已有条目的 IP 就是 uci 里的匹配键,改它等于换一台设备,容易误操作
-        ip.setEnabled(creating);
-        EditText down = numberInput(existing != null && existing.download > 0
-                ? String.valueOf(existing.download) : "");
+        EditText address = textInput(getString(R.string.eqos_ip_hint),
+                existing != null ? existing.address : "");
+        // 已有条目的地址就是 uci 里的匹配键,改它等于换一台设备,容易误操作
+        address.setEnabled(creating);
+        EditText down = decimalInput(existing != null ? existing.download : "");
         down.setHint(R.string.eqos_down_hint);
-        EditText up = numberInput(existing != null && existing.upload > 0
-                ? String.valueOf(existing.upload) : "");
+        EditText up = decimalInput(existing != null ? existing.upload : "");
         up.setHint(R.string.eqos_up_hint);
+        SwitchMaterial enableSwitch = new SwitchMaterial(this);
+        enableSwitch.setText(R.string.eqos_enable);
+        enableSwitch.setChecked(existing == null || existing.enabled);
         form.addView(comment);
-        form.addView(ip);
+        form.addView(address);
         form.addView(down);
         form.addView(up);
+        form.addView(enableSwitch);
 
         new MaterialAlertDialogBuilder(this)
                 .setTitle(creating ? R.string.eqos_add_device : R.string.eqos_edit_device)
                 .setMessage(R.string.eqos_device_hint)
                 .setView(form)
                 .setPositiveButton(R.string.btn_save, (d, w) -> {
-                    String ipText = ip.getText().toString().trim();
-                    int downValue = parseInt(down.getText().toString());
-                    int upValue = parseInt(up.getText().toString());
-                    if (!isValidIPv4(ipText)) {
+                    String addressText = address.getText().toString().trim();
+                    double downValue = parseDouble(down.getText().toString());
+                    double upValue = parseDouble(up.getText().toString());
+                    if (!isValidIpOrRange(addressText)) {
                         error(getString(R.string.eqos_invalid_ip));
                         return;
                     }
-                    // eqos 要求两个方向都填且 >= 1(datatype and(uinteger,min(1))),填 0 会被插件拒掉
-                    if (downValue < 1 || upValue < 1) {
+                    // eqosplus 允许小数,但两个方向都必须填且大于 0
+                    if (downValue <= 0 || upValue <= 0) {
                         error(getString(R.string.eqos_both_required));
                         return;
                     }
-                    EqosDevice device = new EqosDevice();
+                    EqosplusDevice device = new EqosplusDevice();
                     device.section = existing != null ? existing.section : "";
-                    device.enabled = existing == null || existing.enabled;
-                    device.ip = ipText;
-                    device.download = downValue;
-                    device.upload = upValue;
+                    device.enabled = enableSwitch.isChecked();
+                    device.address = addressText;
+                    device.download = down.getText().toString().trim();
+                    device.upload = up.getText().toString().trim();
                     device.comment = comment.getText().toString().trim();
+                    // 时段窗口一期不编辑,原样带回;新建时空着走插件默认值
+                    if (existing != null) {
+                        device.timestart = existing.timestart;
+                        device.timeend = existing.timeend;
+                        device.week = existing.week;
+                    }
                     if (creating) {
                         createDevice(device);
                     } else {
@@ -351,8 +375,8 @@ public class DeviceRateLimitActivity extends AppCompatActivity {
                 .show();
     }
 
-    private void createDevice(EqosDevice device) {
-        EqosApi.addDevice(device, new ApiCallback<String>() {
+    private void createDevice(EqosplusDevice device) {
+        EqosplusApi.addDevice(device, new ApiCallback<String>() {
             @Override
             public void onSuccess(String section) {
                 loadSettings();
@@ -365,8 +389,8 @@ public class DeviceRateLimitActivity extends AppCompatActivity {
         });
     }
 
-    private void saveDevice(EqosDevice device) {
-        EqosApi.updateDevice(device, new ApiCallback<Boolean>() {
+    private void saveDevice(EqosplusDevice device) {
+        EqosplusApi.updateDevice(device, new ApiCallback<Boolean>() {
             @Override
             public void onSuccess(Boolean ok) {
                 loadSettings();
@@ -379,12 +403,12 @@ public class DeviceRateLimitActivity extends AppCompatActivity {
         });
     }
 
-    private void confirmDelete(EqosDevice device) {
+    private void confirmDelete(EqosplusDevice device) {
         new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.eqos_remove_title)
                 .setMessage(getString(R.string.eqos_remove_msg, device.displayName()))
                 .setPositiveButton(R.string.ok, (d, w) ->
-                        EqosApi.deleteDevice(device.section, new ApiCallback<Boolean>() {
+                        EqosplusApi.deleteDevice(device.section, new ApiCallback<Boolean>() {
                             @Override
                             public void onSuccess(Boolean ok) {
                                 loadSettings();
@@ -403,6 +427,17 @@ public class DeviceRateLimitActivity extends AppCompatActivity {
     // 工具
     // =====================================================================
 
+    /** 单个 IP 或 IP 区间(如 192.168.10.10-192.168.10.200) */
+    static boolean isValidIpOrRange(String s) {
+        if (s == null || s.isEmpty()) return false;
+        String[] parts = s.split("-", -1);
+        if (parts.length > 2) return false;
+        for (String part : parts) {
+            if (!isValidIPv4(part.trim())) return false;
+        }
+        return true;
+    }
+
     static boolean isValidIPv4(String s) {
         if (s == null) return false;
         String[] parts = s.split("\\.", -1);
@@ -418,17 +453,17 @@ public class DeviceRateLimitActivity extends AppCompatActivity {
         return true;
     }
 
-    private static int parseInt(String s) {
+    private static double parseDouble(String s) {
         try {
-            return Integer.parseInt(s.trim());
+            return Double.parseDouble(s.trim());
         } catch (Exception e) {
             return 0;
         }
     }
 
-    private EditText numberInput(String value) {
+    private EditText decimalInput(String value) {
         EditText e = new EditText(this);
-        e.setInputType(InputType.TYPE_CLASS_NUMBER);
+        e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         e.setText(value);
         return e;
     }

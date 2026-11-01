@@ -2,39 +2,42 @@ package com.whykangkang.wrthub.api;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.whykangkang.wrthub.model.EqosDevice;
-import com.whykangkang.wrthub.model.EqosGlobal;
+import com.whykangkang.wrthub.model.EqosplusDevice;
+import com.whykangkang.wrthub.model.EqosplusGlobal;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
 /**
- * 设备限速(luci-app-eqos)API,对应 iOS OpenWrtAPI 的「设备限速」分区。
+ * 设备限速(luci-app-eqosplus)API,替代已不在 SZOP 上的 luci-app-eqos。
  *
- * 读写都走 uci —— luci-app-eqos 的 ACL 只授权了 uci scope,不含执行 init 脚本。
- * 生效靠 uci.apply 触发 /sbin/reload_config,procd 的 reload trigger 重载 eqos。
- * 注意 rpcd 的 ubus 方法白名单里只有 apply 没有 commit,直接 commit 会 -32002。
+ * 读写都走 uci + init.d 重启:改完 uci 必须重启 eqosplus 重建 qdisc 才生效,
+ * 只 apply 不重启时新限速不会落到队列上(SZOP 实测口径)。
+ * 生效链路走 uciApplyOrCommit(ACL 只放 apply 时不算失败),
+ * 随后 bestEffortInitAction(eqosplus, restart)兜底。
  */
-public final class EqosApi {
+public final class EqosplusApi {
 
-    public static final String CONFIG = "eqos";
-    private static final String INIT = "eqos";
+    public static final String CONFIG = "eqosplus";
+    private static final String INIT = "eqosplus";
 
     /** 全局设置 + 设备列表 */
-    public static final class EqosSettings {
-        public EqosGlobal global = EqosGlobal.defaults();
-        public final List<EqosDevice> devices = new ArrayList<>();
+    public static final class EqosplusSettings {
+        public EqosplusGlobal global = EqosplusGlobal.defaults();
+        /** global 段的实际段名,写回时必须用它 */
+        public String globalSection = "";
+        public final List<EqosplusDevice> devices = new ArrayList<>();
     }
 
-    private EqosApi() {
+    private EqosplusApi() {
     }
 
     private static OpenWrtApi api() {
         return OpenWrtApi.getInstance();
     }
 
-    public static void getSettings(ApiCallback<EqosSettings> cb) {
+    public static void getSettings(ApiCallback<EqosplusSettings> cb) {
         api().uciGetConfig(CONFIG, new ApiCallback<JsonObject>() {
             @Override
             public void onSuccess(JsonObject result) {
@@ -48,8 +51,8 @@ public final class EqosApi {
         });
     }
 
-    static EqosSettings parse(JsonObject result) {
-        EqosSettings out = new EqosSettings();
+    static EqosplusSettings parse(JsonObject result) {
+        EqosplusSettings out = new EqosplusSettings();
         JsonObject values = result.has("values") && result.get("values").isJsonObject()
                 ? result.getAsJsonObject("values") : result;
         for (String key : values.keySet()) {
@@ -57,27 +60,33 @@ public final class EqosApi {
             if (!el.isJsonObject()) continue;
             JsonObject sec = el.getAsJsonObject();
             String type = str(sec, ".type", "");
-            if ("eqos".equals(type)) {
-                out.global = new EqosGlobal(
+            if ("eqosplus".equals(type)) {
+                out.globalSection = key;
+                out.global = new EqosplusGlobal(
                         uciBool(sec, "enabled", false),
-                        uciInt(sec, "download", EqosGlobal.DEFAULT_DOWNLOAD),
-                        uciInt(sec, "upload", EqosGlobal.DEFAULT_UPLOAD));
+                        str(sec, "download", EqosplusGlobal.defaults().download),
+                        str(sec, "upload", EqosplusGlobal.defaults().upload),
+                        str(sec, "ifname", ""));
             } else if ("device".equals(type)) {
-                String ip = str(sec, "ip", "");
-                // 没有 ip 的段是坏数据,跳过(限速规则离了 IP 无意义)
-                if (ip.isEmpty()) continue;
-                EqosDevice d = new EqosDevice();
+                // mac 字段实际是 IP 或 IP 区间,没有它规则无法匹配,跳过坏数据
+                String address = str(sec, "mac", "");
+                if (address.isEmpty()) continue;
+                EqosplusDevice d = new EqosplusDevice();
                 d.section = key;
-                d.enabled = uciBool(sec, "enabled", true);
-                d.ip = ip;
-                d.download = uciInt(sec, "download", 0);
-                d.upload = uciInt(sec, "upload", 0);
+                d.enabled = uciBool(sec, "enable", true);
+                d.address = address;
+                d.download = str(sec, "download", "");
+                d.upload = str(sec, "upload", "");
+                d.timestart = str(sec, "timestart", "");
+                d.timeend = str(sec, "timeend", "");
+                d.week = str(sec, "week", "");
                 d.comment = str(sec, "comment", "");
                 out.devices.add(d);
             }
         }
-        // IP 按段比较,避免 .10 排在 .9 前面
-        Collections.sort(out.devices, (a, b) -> EqosDevice.compareIp(a.ip, b.ip));
+        // 按地址首 IP 数值比较,避免 .10 排在 .9 前面
+        Collections.sort(out.devices,
+                (a, b) -> EqosplusDevice.compareAddress(a.address, b.address));
         return out;
     }
 
@@ -95,22 +104,17 @@ public final class EqosApi {
                 || s.equals("yes") || s.equals("enabled");
     }
 
-    static int uciInt(JsonObject o, String key, int def) {
-        JsonElement e = o.get(key);
-        if (e == null || e.isJsonNull() || !e.isJsonPrimitive()) return def;
-        try {
-            return Integer.parseInt(e.getAsString().trim());
-        } catch (NumberFormatException ex) {
-            return def;
+    public static void saveGlobal(EqosplusGlobal global, String globalSection,
+                                  ApiCallback<Boolean> cb) {
+        if (globalSection == null || globalSection.isEmpty()) {
+            cb.onFailure(new ApiError(ApiError.Type.INVALID_RESPONSE, "缺少 global 段名"));
+            return;
         }
-    }
-
-    public static void saveGlobal(EqosGlobal global, ApiCallback<Boolean> cb) {
         JsonObject values = new JsonObject();
         values.addProperty("enabled", global.enabled ? "1" : "0");
-        values.addProperty("download", String.valueOf(global.download));
-        values.addProperty("upload", String.valueOf(global.upload));
-        api().uciSetTyped(CONFIG, "config", "eqos", values, new ApiCallback<JsonObject>() {
+        values.addProperty("download", global.download);
+        values.addProperty("upload", global.upload);
+        api().uciSet(CONFIG, globalSection, values, new ApiCallback<JsonObject>() {
             @Override
             public void onSuccess(JsonObject result) {
                 apply(global.enabled, cb);
@@ -123,8 +127,8 @@ public final class EqosApi {
         });
     }
 
-    /** 新增限速设备,成功后回传 uci 生成的段名 */
-    public static void addDevice(EqosDevice device, ApiCallback<String> cb) {
+    /** 新增限速设备,成功后回传 uci 生成的段名;时段窗口不填,走插件默认值 */
+    public static void addDevice(EqosplusDevice device, ApiCallback<String> cb) {
         api().uciAdd(CONFIG, "device", null, deviceValues(device),
                 new ApiCallback<JsonObject>() {
                     @Override
@@ -151,7 +155,7 @@ public final class EqosApi {
                 });
     }
 
-    public static void updateDevice(EqosDevice device, ApiCallback<Boolean> cb) {
+    public static void updateDevice(EqosplusDevice device, ApiCallback<Boolean> cb) {
         if (device.section == null || device.section.isEmpty()) {
             cb.onFailure(new ApiError(ApiError.Type.INVALID_RESPONSE, "缺少配置段名"));
             return;
@@ -184,21 +188,31 @@ public final class EqosApi {
         });
     }
 
-    private static JsonObject deviceValues(EqosDevice d) {
+    private static JsonObject deviceValues(EqosplusDevice d) {
         JsonObject v = new JsonObject();
-        // 每台设备自己也有启用开关,必须显式写回,
+        // 每条规则自己也有启用开关,必须显式写回,
         // 否则会把用户在网页端停用的条目悄悄改成启用
-        v.addProperty("enabled", d.enabled ? "1" : "0");
-        v.addProperty("ip", d.ip);
-        v.addProperty("download", String.valueOf(d.download));
-        v.addProperty("upload", String.valueOf(d.upload));
+        v.addProperty("enable", d.enabled ? "1" : "0");
+        v.addProperty("mac", d.address);
+        v.addProperty("download", d.download);
+        v.addProperty("upload", d.upload);
         v.addProperty("comment", d.comment == null ? "" : d.comment);
+        // 时段窗口一期不编辑,编辑时原样写回,新建时空着走插件默认值
+        if (d.timestart != null && !d.timestart.isEmpty()) {
+            v.addProperty("timestart", d.timestart);
+        }
+        if (d.timeend != null && !d.timeend.isEmpty()) {
+            v.addProperty("timeend", d.timeend);
+        }
+        if (d.week != null && !d.week.isEmpty()) {
+            v.addProperty("week", d.week);
+        }
         return v;
     }
 
     /**
-     * apply 让配置落盘并触发 reload_config。随后的 init 动作只是给没注册
-     * reload trigger 的固件兜底,被 ACL 拒属正常,不算失败。
+     * apply 让配置落盘,随后重启 eqosplus 重建 qdisc 才真正生效。
+     * init 动作被 ACL 拒属正常,不算失败(bestEffort)。
      */
     private static void apply(Boolean enable, ApiCallback<Boolean> cb) {
         api().uciApplyOrCommit(CONFIG, new ApiCallback<JsonObject>() {

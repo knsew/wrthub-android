@@ -37,7 +37,7 @@ A native Android app for managing OpenWrt / ImmortalWrt routers from your phone.
 - Network interfaces: protocol, link state and traffic
 - Diagnostics: Ping / Traceroute / Nslookup
 - Proxy (OpenClash)
-- Per-device rate limiting (eqos)
+- Per-device rate limiting (eqosplus)
 - Traffic monitor with long-term statistics (vnStat)
 - LAN speed test between your phone and the router
 - Wi-Fi settings, scanning and relay
@@ -62,7 +62,7 @@ Features that depend on router packages are greyed out when the package isn't in
 
 - Android 8.0 (API 26) or later
 - An OpenWrt-based router (OpenWrt, ImmortalWrt, …) with LuCI and rpcd, reachable from your phone
-- Optional router packages, only for the features that use them: `luci-app-ttyd`, `luci-app-wol`, `luci-app-vnstat2`, `luci-app-openclash`, `luci-app-eqos`, `samba4`, `vsftpd`, `luci-app-filebrowser`
+- Optional router packages, only for the features that use them: `luci-app-ttyd`, `luci-app-wol`, `luci-app-nlbwmon`, `passwall`, `luci-app-eqosplus`, `samba4`, `vsftpd`, `luci-app-filebrowser`
 
 ## How it works
 

@@ -65,7 +65,7 @@
             android:name=".ui.services.led.LedConfigActivity"
             android:exported="false" />
         <activity
-            android:name=".ui.services.proxy.ProxyActivity"
+            android:name=".ui.services.passwall.PassWallActivity"
             android:exported="false" />
         <activity
             android:name=".ui.services.firewall.PortForwardAddActivity"
@@ -86,10 +86,7 @@
             android:name=".ui.services.speedtest.SpeedTestActivity"
             android:exported="false" />
         <activity
-            android:name=".ui.services.vnstat.VnstatActivity"
-            android:exported="false" />
-        <activity
-            android:name=".ui.services.vnstat.VnstatConfigActivity"
+            android:name=".ui.services.nlbwmon.NlbwmonActivity"
             android:exported="false" />
         <activity
             android:name=".ui.services.filebrowser.FileBrowserBrowseActivity"

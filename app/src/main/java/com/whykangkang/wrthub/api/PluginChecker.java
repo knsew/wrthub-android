@@ -8,23 +8,25 @@ import java.util.Map;
 /**
  * 插件可用性检测,对应 iOS ServicesViewController 的 check*Availability 系列。
  *
- * 检测方式与 iOS 一致:
- *  - openclash / eqos / samba4 —— file.stat 看 /etc/init.d/&lt;name&gt; 在不在;
- *  - vsftpd —— uci get vsftpd 能读到配置即视为已装。
+ * 检测方式:
+ *  - passwall / eqosplus / samba4 —— file.stat 看 /etc/init.d/&lt;name&gt; 在不在;
+ *  - vsftpd —— 必须同时满足「init 脚本存在」与「uci 能读到配置」才算已装。
+ *    只看 uci 会被孤儿配置骗过:SZOP 上 vsftpd 没装,但 /etc/config/vsftpd
+ *    残留,旧逻辑会把 FTP 误判为可用。
  *
  * 结果带 30 秒节流缓存(iOS 服务页 viewWillAppear 的 checkInterval),
  * 避免来回切页每次都打一轮请求。
  */
 public final class PluginChecker {
 
-    /** 与 iOS 同名的插件标识 */
+    /** 插件标识(init 脚本名);openclash/eqos/vnstat 已由 passwall/eqosplus/nlbwmon 替代 */
     public enum Plugin {
-        OPENCLASH("openclash"),
-        EQOS("eqos"),
+        PASSWALL("passwall"),
+        EQOSPLUS("eqosplus"),
         SAMBA("samba4"),
         FTP("vsftpd"),
         FILEBROWSER("filebrowser"),
-        VNSTAT("vnstat"),
+        NLBWMON("nlbwmon"),
         TTYD("ttyd"),
         /** 网络唤醒:etherwake 或 wol 有一个就行,不看 init 脚本 */
         WOL("wol");
@@ -101,12 +103,28 @@ public final class PluginChecker {
             return;
         }
         if (plugin == Plugin.FTP) {
-            // vsftpd 没有独立 init 名约定,iOS 用 uci get vsftpd 判定
-            api.uciGetConfig("vsftpd", new ApiCallback<JsonObject>() {
+            // 双条件:光有 /etc/config/vsftpd 残留不算装,必须同时有 init 脚本
+            api.checkInitScriptExists("vsftpd", new ApiCallback<Boolean>() {
                 @Override
-                public void onSuccess(JsonObject result) {
-                    put(plugin, true);
-                    cb.onSuccess(true);
+                public void onSuccess(Boolean hasInit) {
+                    if (!Boolean.TRUE.equals(hasInit)) {
+                        put(plugin, false);
+                        cb.onSuccess(false);
+                        return;
+                    }
+                    api.uciGetConfig("vsftpd", new ApiCallback<JsonObject>() {
+                        @Override
+                        public void onSuccess(JsonObject result) {
+                            put(plugin, true);
+                            cb.onSuccess(true);
+                        }
+
+                        @Override
+                        public void onFailure(ApiError error) {
+                            put(plugin, false);
+                            cb.onSuccess(false);
+                        }
+                    });
                 }
 
                 @Override

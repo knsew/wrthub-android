@@ -15,13 +15,13 @@ import com.whykangkang.wrthub.ui.services.diagnostics.NetworkDiagnosticsActivity
 import com.whykangkang.wrthub.ui.services.firewall.FirewallManagementActivity;
 import com.whykangkang.wrthub.ui.services.filebrowser.FileBrowserActivity;
 import com.whykangkang.wrthub.ui.services.speedtest.SpeedTestActivity;
-import com.whykangkang.wrthub.ui.services.vnstat.VnstatActivity;
+import com.whykangkang.wrthub.ui.services.nlbwmon.NlbwmonActivity;
 import com.whykangkang.wrthub.ui.services.ftp.FtpServiceActivity;
 import com.whykangkang.wrthub.ui.services.interfaces.NetworkInterfacesActivity;
 import com.whykangkang.wrthub.ui.services.led.LedConfigActivity;
 import com.whykangkang.wrthub.ui.services.log.SystemLogActivity;
 import com.whykangkang.wrthub.ui.services.packages.PackageManagerActivity;
-import com.whykangkang.wrthub.ui.services.proxy.ProxyActivity;
+import com.whykangkang.wrthub.ui.services.passwall.PassWallActivity;
 import com.whykangkang.wrthub.ui.services.ratelimit.DeviceRateLimitActivity;
 import com.whykangkang.wrthub.ui.services.samba.SambaServiceActivity;
 import com.whykangkang.wrthub.ui.services.ssh.SshConfigActivity;
@@ -139,16 +139,16 @@ public final class ServiceCatalog {
                     NetworkDiagnosticsActivity.class, null, null, 0),
             new Descriptor(ServiceId.PROXY, R.string.svc_proxy,
                     R.string.svc_proxy_sub, R.drawable.svc_proxy, R.color.ios_purple,
-                    ProxyActivity.class, PluginChecker.Plugin.OPENCLASH, "openclash",
-                    R.string.svc_need_openclash),
+                    PassWallActivity.class, PluginChecker.Plugin.PASSWALL, "passwall",
+                    R.string.svc_need_passwall),
             new Descriptor(ServiceId.DEVICE_RATE_LIMIT, R.string.svc_rate_limit,
                     R.string.svc_rate_limit_sub, R.drawable.svc_ratelimit, R.color.ios_orange,
-                    DeviceRateLimitActivity.class, PluginChecker.Plugin.EQOS, "eqos",
-                    R.string.svc_need_eqos),
+                    DeviceRateLimitActivity.class, PluginChecker.Plugin.EQOSPLUS, "eqosplus",
+                    R.string.svc_need_eqosplus),
             new Descriptor(ServiceId.VNSTAT, R.string.svc_vnstat,
                     R.string.svc_vnstat_sub, R.drawable.svc_vnstat, R.color.ios_teal,
-                    VnstatActivity.class, PluginChecker.Plugin.VNSTAT, "luci-app-vnstat2",
-                    R.string.svc_need_vnstat),
+                    NlbwmonActivity.class, PluginChecker.Plugin.NLBWMON, "luci-app-nlbwmon",
+                    R.string.svc_need_nlbwmon),
             // 内置功能:只靠 App 自己收发数据,不依赖路由器上的任何插件
             new Descriptor(ServiceId.SPEEDTEST, R.string.svc_speedtest,
                     R.string.svc_speedtest_sub, R.drawable.svc_speedtest, R.color.ios_orange,

@@ -8,13 +8,13 @@ import static org.junit.Assert.assertTrue;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.whykangkang.wrthub.model.EqosDevice;
+import com.whykangkang.wrthub.model.EqosplusDevice;
 
 import org.junit.Test;
 
 import java.util.List;
 
-/** Samba / FTP / eqos / OpenClash / arp-scan 的响应解析 */
+/** Samba / FTP / eqosplus / PassWall / arp-scan 的响应解析 */
 public class ServiceApiParsersTest {
 
     private static JsonObject json(String s) {
@@ -62,32 +62,34 @@ public class ServiceApiParsersTest {
     }
 
     @Test
-    public void eqosParsesGlobalAndSortsDevicesNumerically() {
-        EqosApi.EqosSettings settings = EqosApi.parse(json("{\"values\":{"
-                + "\"config\":{\".type\":\"eqos\",\"enabled\":\"1\","
-                + "  \"download\":\"300\",\"upload\":\"30\"},"
-                + "\"cfg02\":{\".type\":\"device\",\"ip\":\"192.168.1.10\","
-                + "  \"download\":\"20\",\"upload\":\"5\",\"comment\":\"TV\"},"
-                + "\"cfg01\":{\".type\":\"device\",\"ip\":\"192.168.1.9\","
-                + "  \"download\":\"5\",\"upload\":\"2\"},"
-                + "\"cfg03\":{\".type\":\"device\",\"download\":\"1\",\"upload\":\"1\"}}}"));
+    public void eqosplusParsesGlobalAndSortsDevicesNumerically() {
+        EqosplusApi.EqosplusSettings settings = EqosplusApi.parse(json("{\"values\":{"
+                + "\"cfg01\":{\".type\":\"eqosplus\",\"enabled\":\"0\","
+                + "  \"download\":\"1000\",\"upload\":\"30\",\"ifname\":\"br-lan\"},"
+                + "\"cfg02\":{\".type\":\"device\",\"mac\":\"192.168.10.10-192.168.10.200\","
+                + "  \"download\":\"0.1\",\"upload\":\"0.1\",\"enable\":\"0\"},"
+                + "\"cfg03\":{\".type\":\"device\",\"mac\":\"10.1.1.3\","
+                + "  \"download\":\"1\",\"upload\":\"0.001\",\"enable\":\"1\",\"comment\":\"cam\"},"
+                + "\"cfg04\":{\".type\":\"device\",\"download\":\"1\",\"upload\":\"1\"}}}"));
 
-        assertTrue(settings.global.enabled);
-        assertEquals(300, settings.global.download);
-        // 没有 ip 的坏数据段被跳过
+        assertFalse(settings.global.enabled);
+        assertEquals("1000", settings.global.download);
+        assertEquals("br-lan", settings.global.ifname);
+        assertEquals("cfg01", settings.globalSection);
+        // 没有 mac(地址)的坏数据段被跳过
         assertEquals(2, settings.devices.size());
-        // .9 要排在 .10 前面
-        assertEquals("192.168.1.9", settings.devices.get(0).ip);
-        assertEquals("192.168.1.10", settings.devices.get(1).ip);
-        assertEquals("TV", settings.devices.get(1).displayName());
-        // 没写 enabled 的条目默认启用
-        assertTrue(settings.devices.get(0).enabled);
+        // 10.1.1.3 要排在 192.168.10.x 前面;小数上下行按字符串保留
+        assertEquals("10.1.1.3", settings.devices.get(0).address);
+        assertEquals("cam", settings.devices.get(0).displayName());
+        assertEquals("0.001", settings.devices.get(0).upload);
+        assertEquals("192.168.10.10-192.168.10.200", settings.devices.get(1).address);
+        assertFalse(settings.devices.get(1).enabled);
     }
 
     @Test
-    public void eqosDeviceDisplayNameFallsBackToIp() {
-        EqosDevice device = new EqosDevice();
-        device.ip = "10.0.0.5";
+    public void eqosplusDeviceDisplayNameFallsBackToAddress() {
+        EqosplusDevice device = new EqosplusDevice();
+        device.address = "10.0.0.5";
         assertEquals("10.0.0.5", device.displayName());
         device.comment = "  ";
         assertEquals("10.0.0.5", device.displayName());
@@ -110,25 +112,22 @@ public class ServiceApiParsersTest {
     }
 
     @Test
-    public void openClashTrafficReadsProvidersArray() {
-        OpenClashApi.TrafficInfo info = OpenClashApi.parseTraffic(
-                "{\"providers\":[{\"used\":\"95.7 GB\",\"total\":\"300.0 GB\","
-                        + "\"surplus\":\"204.3 GB\",\"percent\":\"31.9\","
-                        + "\"expire\":\"2026-12-12\",\"day_left\":\"319\"}]}");
-        assertNotNull(info);
-        assertEquals("95.7 GB", info.used);
-        assertEquals("31.9", info.percent);
-        assertEquals("319", info.dayLeft);
-    }
-
-    @Test
-    public void openClashTrafficReadsTopLevelFields() {
-        OpenClashApi.TrafficInfo info = OpenClashApi.parseTraffic(
-                "{\"used\":\"1 GB\",\"total\":\"2 GB\",\"expire\":\"null\"}");
-        assertNotNull(info);
-        assertEquals("1 GB", info.used);
-        // "null" 字符串当作没有到期时间
-        assertNull(info.expire);
+    public void passwallParsesGlobalAndNodes() {
+        PassWallApi.Status status = PassWallApi.parse(json("{\"values\":{"
+                + "\"cfg013fd6\":{\".type\":\"global\",\"enabled\":\"0\",\"socks_enabled\":\"1\","
+                + "  \"node\":\"S7yM1JX3\",\"node_socks_port\":\"1070\","
+                + "  \"tcp_proxy_mode\":\"disable\",\"udp_proxy_mode\":\"disable\","
+                + "  \"dns_shunt\":\"dnsmasq\"},"
+                + "\"zJVKsfzr\":{\".type\":\"nodes\",\"remarks\":\"knsew-vless-ws\"},"
+                + "\"S7yM1JX3\":{\".type\":\"nodes\",\"remarks\":\"emaxs\"}}}"));
+        // enabled=0 且模式 disable 是「客户端关着」的正常状态,不是解析失败
+        assertFalse(status.enabled);
+        assertTrue(status.socksEnabled);
+        assertEquals("cfg013fd6", status.globalSection);
+        assertEquals("1070", status.socksPort);
+        assertEquals("disable", status.tcpMode);
+        assertEquals("emaxs", status.nodeRemarks);
+        assertEquals(2, status.nodes.size());
     }
 
     @Test

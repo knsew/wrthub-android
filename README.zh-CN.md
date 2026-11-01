@@ -37,7 +37,7 @@
 - 网络接口：协议、链路状态与流量
 - 网络诊断：Ping / Traceroute / Nslookup
 - 网络代理（OpenClash）
-- 设备限速（eqos）
+- 设备限速（eqosplus）
 - 流量监控，长期统计（vnStat）
 - 局域网测速：测手机与路由器之间的链路
 - Wi-Fi 设置、扫描与中继
@@ -62,7 +62,7 @@
 
 - Android 8.0（API 26）及以上
 - 基于 OpenWrt 的路由器（OpenWrt、ImmortalWrt 等），带 LuCI 和 rpcd，手机能访问到
-- 可选的路由器插件，只有用到对应功能时才需要：`luci-app-ttyd`、`luci-app-wol`、`luci-app-vnstat2`、`luci-app-openclash`、`luci-app-eqos`、`samba4`、`vsftpd`、`luci-app-filebrowser`
+- 可选的路由器插件，只有用到对应功能时才需要：`luci-app-ttyd`、`luci-app-wol`、`luci-app-nlbwmon`、`passwall`、`luci-app-eqosplus`、`samba4`、`vsftpd`、`luci-app-filebrowser`
 
 ## 工作方式
 

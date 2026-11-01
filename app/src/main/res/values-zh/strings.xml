@@ -177,7 +177,7 @@
     <string name="svc_firewall">防火墙管理</string>
     <string name="svc_interfaces">网络接口</string>
     <string name="svc_diagnostics">网络诊断</string>
-    <string name="svc_proxy">网络代理</string>
+    <string name="svc_proxy">PassWall</string>
     <string name="svc_nas">NAS共享</string>
     <string name="svc_ftp">FTP服务</string>
     <string name="svc_ssh">SSH访问</string>
@@ -376,26 +376,27 @@
     <string name="eqos_devices">已限速设备</string>
     <string name="eqos_empty">还没有限速设备，点右上角添加</string>
     <string name="eqos_unit_hint">1 Mbit/s = 125 KB/s。例如限速 10 Mbit/s，下载约 1.25 MB/s。</string>
-    <string name="eqos_devices_footer">长按可取消限速。上下行都必须设定，最小 1 Mbit/s。\n1 Mbit/s = 125 KB/s。例如限速 10 Mbit/s，下载约 1.25 MB/s。</string>
+    <string name="eqos_devices_footer">长按可取消限速。上下行都必须设定，大于 0，可填小数。
+1 Mbit/s = 125 KB/s。例如限速 10 Mbit/s，下载约 1.25 MB/s。</string>
     <string name="eqos_add_device">添加限速设备</string>
     <string name="eqos_edit_device">修改限速</string>
     <string name="eqos_pick_connected">从已连接设备选择</string>
     <string name="eqos_enter_ip">手动输入 IP</string>
     <string name="eqos_pick_title">选择设备</string>
     <string name="eqos_no_candidates">没有可添加的设备</string>
-    <string name="eqos_device_hint">限速值单位 Mbit/s，上行和下行都必须填写，最小 1。</string>
-    <string name="eqos_bandwidth_hint">填宽带套餐的实际带宽，单位 Mbit/s，最小 1。填得不准会让所有限速都偏。</string>
+    <string name="eqos_device_hint">限速值单位 Mbit/s，可填小数，上行和下行都必须填写且大于 0。</string>
+    <string name="eqos_bandwidth_hint">填宽带套餐的实际带宽，单位 Mbit/s，大于 0，可填小数。填得不准会让所有限速都偏。</string>
     <string name="eqos_comment_hint">备注（可留空）</string>
-    <string name="eqos_ip_hint">IP 地址</string>
+    <string name="eqos_ip_hint">IP 地址或 IP 段（如 192.168.10.10-192.168.10.200）</string>
     <string name="eqos_down_hint">下行上限 Mbit/s</string>
     <string name="eqos_up_hint">上行上限 Mbit/s</string>
-    <string name="eqos_invalid_ip">请输入有效的 IPv4 地址</string>
-    <string name="eqos_both_required">上行和下行都要填写，且不能小于 1</string>
-    <string name="eqos_positive_required">请输入大于 0 的整数</string>
+    <string name="eqos_invalid_ip">请输入有效的 IPv4 地址或 IP 段</string>
+    <string name="eqos_both_required">上行和下行都要填写，且必须大于 0（可填小数）</string>
+    <string name="eqos_positive_required">请输入大于 0 的数（可填小数）</string>
     <string name="eqos_disabled_suffix">%1$s（已停用）</string>
     <string name="eqos_remove_title">取消限速</string>
     <string name="eqos_remove_msg">不再限制 %1$s 的速度？</string>
-    <string name="eqos_not_configured">未找到 eqos 配置。请先在「软件包管理」里安装 luci-app-eqos。</string>
+    <string name="eqos_not_configured">未找到 eqosplus 配置。请先在「软件包管理」里安装 luci-app-eqosplus。</string>
     <string name="eqos_load_failed">加载失败</string>
     <string name="eqos_action_failed">操作失败</string>
 
@@ -418,7 +419,7 @@
     <string name="svc_firewall_sub">配置防火墙规则和端口转发</string>
     <string name="svc_interfaces_sub">查看接口协议、链路与流量</string>
     <string name="svc_diagnostics_sub">Ping / Traceroute / Nslookup</string>
-    <string name="svc_proxy_sub">设置网络代理规则</string>
+    <string name="svc_proxy_sub">PassWall 代理状态与节点切换</string>
     <string name="svc_rate_limit_sub">限制单台设备的上下行带宽</string>
     <string name="svc_nas_sub">Samba文件共享服务</string>
     <string name="svc_ftp_sub">文件传输协议</string>
@@ -429,8 +430,8 @@
     <string name="svc_led_sub">LED指示灯触发器设置</string>
     <string name="svc_plugin_missing">插件未安装</string>
     <string name="svc_go_install">去安装</string>
-    <string name="svc_need_openclash">网络代理功能需要安装 OpenClash 插件</string>
-    <string name="svc_need_eqos">设备限速需要安装 luci-app-eqos 插件，它按 IP 限制单台设备的上下行带宽</string>
+    
+    
     <string name="svc_need_samba">NAS 共享服务需要安装 samba4 插件</string>
     <string name="svc_need_vsftpd">FTP 服务需要安装 vsftpd 插件</string>
 
@@ -896,8 +897,8 @@
     <string name="wifi_scan_failed">扫描失败：%1$s</string>
     <string name="wifi_add_failed">添加失败：%1$s</string>
     <string name="svc_vnstat">流量监控</string>
-    <string name="svc_vnstat_sub">按接口统计长期流量</string>
-    <string name="svc_need_vnstat">流量监控功能需要安装 luci-app-vnstat2 插件</string>
+    <string name="svc_vnstat_sub">按设备统计流量（nlbwmon）</string>
+    
     <string name="vnstat_config">监控接口</string>
     <string name="vnstat_config_hint">vnStat 会记录所选接口的流量。新加的接口要等 vnStat 跑一段时间才会有数据。</string>
     <string name="vnstat_switch_iface">切换接口</string>
@@ -1098,4 +1099,40 @@
     <string name="ai_ran_auto">⚡ 已自动执行</string>
     <string name="ai_auto_high_risk">⚡ 高风险命令不会自动执行，请确认后再执行。</string>
     <string name="ai_auto_round_limit">⚡ 已连续自动执行 %1$d 轮，请确认后再继续。</string>
+    <string name="svc_need_passwall">代理功能需要安装 passwall 插件</string>
+    <string name="svc_need_eqosplus">设备限速需要安装 luci-app-eqosplus 插件，它按 IP 或 IP 段限制单台设备的上下行带宽</string>
+    <string name="svc_need_nlbwmon">流量监控功能需要安装 luci-app-nlbwmon 插件</string>
+    <string name="eqos_ifname">绑定接口</string>
+    <string name="passwall_title">PassWall</string>
+    <string name="passwall_section_status">状态</string>
+    <string name="passwall_section_nodes">节点</string>
+    <string name="passwall_enable">总开关</string>
+    <string name="passwall_status">状态</string>
+    <string name="passwall_enabled_value">已启用</string>
+    <string name="passwall_disabled_value">未启用</string>
+    <string name="passwall_node">当前节点</string>
+    <string name="passwall_socks">SOCKS 代理</string>
+    <string name="passwall_socks_on">已启用，端口 %1$s</string>
+    <string name="passwall_tcp_mode">TCP 代理模式</string>
+    <string name="passwall_udp_mode">UDP 代理模式</string>
+    <string name="passwall_dns">DNS 分流</string>
+    <string name="passwall_mode_off">关闭</string>
+    <string name="passwall_restart">重启服务</string>
+    <string name="passwall_not_configured">未找到 PassWall 配置。请先在「软件包管理」里安装 passwall。</string>
+    <string name="passwall_load_failed">加载失败</string>
+    <string name="passwall_action_failed">操作失败</string>
+    <string name="passwall_current_suffix">%1$s（当前）</string>
+    <string name="passwall_empty_nodes">尚未配置节点</string>
+    <string name="passwall_nodes_footer">点节点可切换当前节点；节点增删改与订阅更新以后再补。</string>
+    <string name="nlbwmon_title">流量监控</string>
+    <string name="nlbwmon_section_summary">汇总</string>
+    <string name="nlbwmon_section_hosts">设备</string>
+    <string name="nlbwmon_total_up">总上行</string>
+    <string name="nlbwmon_total_down">总下行</string>
+    <string name="nlbwmon_hosts">设备</string>
+    <string name="nlbwmon_db">库文件</string>
+    <string name="nlbwmon_empty">暂无流量数据</string>
+    <string name="nlbwmon_load_failed">加载失败</string>
+    <string name="nlbwmon_host_detail">%1$s   ↓ %2$s   ↑ %3$s   · %4$d 连接</string>
+    <string name="nlbwmon_footer">按设备汇总当前月 nlbwmon 库文件；路由器上需要有 python3，库文件按修改时间选取，不按手机时钟。</string>
 </resources>
