@@ -141,6 +141,7 @@ public class DeviceListActivity extends AppCompatActivity {
         // 换设备必须丢掉上一台的插件/软件包检测缓存
         com.whykangkang.wrthub.api.PluginChecker.clearCache();
         com.whykangkang.wrthub.api.PackageApi.clearAllCaches();
+        com.whykangkang.wrthub.api.RouterApi.clearRouteProbeCache();
         api.login(new ApiCallback<Void>() {
             @Override
             public void onSuccess(Void result) {

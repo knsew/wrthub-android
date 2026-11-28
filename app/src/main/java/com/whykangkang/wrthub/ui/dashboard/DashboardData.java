@@ -23,6 +23,12 @@ public class DashboardData {
     public final List<StorageInfo> storage = new ArrayList<>();
     public ConnectionTracking conntrack;
 
+    /**
+     * 内核 main 表默认路由的实际出口设备(如 pppoe-wan_YD)。
+     * null = 这台固件不放开 ip route,或本轮没探到 —— 调用方退回按接口名猜。
+     */
+    public String wanDevice;
+
     /** WAN 口字节差分出的速率(bytes/s),首轮为 null */
     public Double wanDownSpeed;
     public Double wanUpSpeed;

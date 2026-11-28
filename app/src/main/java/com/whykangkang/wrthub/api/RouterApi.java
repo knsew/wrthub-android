@@ -339,7 +339,11 @@ public final class RouterApi {
             JsonObject o = el.getAsJsonObject();
             NetworkInterfaceInfo iface = new NetworkInterfaceInfo();
             iface.name = str(o, "interface", "unknown");
-            iface.device = str(o, "device", "");
+            // netifd 的 dump 里 device 可能缺失(如 wireguard 接口只有 l3_device),
+            // 而统计要按真实设备名去 devices 里查,故优先 l3_device,再退回 device。
+            String l3 = strOrNull(o, "l3_device");
+            String dev = strOrNull(o, "device");
+            iface.device = l3 != null ? l3 : (dev != null ? dev : "");
             iface.proto = str(o, "proto", "");
             iface.up = bool(o, "up", false);
             if (o.has("uptime") && o.get("uptime").isJsonPrimitive()) {
@@ -360,6 +364,81 @@ public final class RouterApi {
             out.add(iface);
         }
         return out;
+    }
+
+    // =====================================================================
+    // 默认路由(判定真正的 WAN 设备)
+    // =====================================================================
+
+    /**
+     * 这台固件的 ACL 不放行 ip route(首次 file.exec 返回 6 后置位)。
+     * 首页每次刷新都要用 WAN 设备算网速,记住一次就别再白跑一个必失败的调用。
+     */
+    private static volatile boolean routeProbeDenied;
+
+    /** 切换设备时复位,新设备可能放开了这条 ACL */
+    public static synchronized void clearRouteProbeCache() {
+        routeProbeDenied = false;
+    }
+
+    /**
+     * 取内核 main 表里真正生效的默认路由设备名(如 pppoe-wan_YD)。
+     * <p>
+     * 为什么需要它:多拨/策略路由的固件上,好几个逻辑接口都会在 dump 里声明
+     * {@code 0.0.0.0/0}(SZOP 上 wan_LT 与 wan_YD 都有),光看 dump 无法判断
+     * 哪个才是实际出口。而 {@code ip route show table all} 会同时列出 pbr 等
+     * 自定义表的默认路由,只有**没有 table 限定**的那条才是 main 表。
+     * <p>
+     * 命令串必须与 rpcd ACL 白名单逐字一致(luci-mod-status-routes 登记的是
+     * {@code /sbin/ip -[46] route show table all}),所以参数要拆成 -4 / route / show / table all。
+     * 无权限或命令失败时回调 null,调用方退回按接口名猜。
+     */
+    public static void getDefaultRouteDevice(ApiCallback<String> cb) {
+        if (routeProbeDenied) {
+            cb.onSuccess(null);
+            return;
+        }
+        api().fileExec("/sbin/ip", new String[]{"-4", "route", "show", "table", "all"},
+                null, new ApiCallback<JsonObject>() {
+                    @Override
+                    public void onSuccess(JsonObject result) {
+                        int code = result.has("code") && result.get("code").isJsonPrimitive()
+                                ? result.get("code").getAsInt() : 0;
+                        if (code != 0) {
+                            // code 6 = rpcd ACL 拒绝执行
+                            if (code == 6) routeProbeDenied = true;
+                            cb.onSuccess(null);
+                            return;
+                        }
+                        JsonElement stdout = result.get("stdout");
+                        cb.onSuccess(stdout != null && stdout.isJsonPrimitive()
+                                ? parseDefaultRouteDevice(stdout.getAsString()) : null);
+                    }
+
+                    @Override
+                    public void onFailure(ApiError error) {
+                        routeProbeDenied = true;
+                        cb.onSuccess(null);
+                    }
+                });
+    }
+
+    /**
+     * 从 {@code ip -4 route show table all} 的输出里取 main 表的默认路由设备。
+     * 只认不带 {@code table xxx} 的行,否则策略路由的 pbr_* 表会先命中。
+     */
+    static String parseDefaultRouteDevice(String output) {
+        if (output == null) return null;
+        for (String raw : output.split("\\r?\\n")) {
+            String line = raw.trim();
+            if (!line.startsWith("default")) continue;
+            if (line.contains(" table ")) continue;
+            String[] parts = line.split("\\s+");
+            for (int i = 0; i + 1 < parts.length; i++) {
+                if ("dev".equals(parts[i])) return parts[i + 1];
+            }
+        }
+        return null;
     }
 
     // =====================================================================

@@ -116,6 +116,60 @@ public class RouterApiTest {
     }
 
     @Test
+    public void interfacesPreferL3DeviceWhenDeviceKeyMissing() {
+        // wireguard 接口的 dump 里只有 l3_device 没有 device;统计要按真实设备名去查
+        JsonObject dump = json("{\"interface\":["
+                + "{\"interface\":\"WGSJ\",\"l3_device\":\"WGSJ\",\"proto\":\"wireguard\",\"up\":true}]}");
+        JsonObject devices = json("{\"WGSJ\":{\"stats\":{\"rx_bytes\":11,\"tx_bytes\":22}}}");
+        List<com.whykangkang.wrthub.model.NetworkInterfaceInfo> list =
+                RouterApi.parseInterfaces(dump, devices);
+        assertEquals(1, list.size());
+        assertEquals("WGSJ", list.get(0).device);
+        assertEquals(11, list.get(0).rxBytes);
+        assertEquals(22, list.get(0).txBytes);
+    }
+
+    @Test
+    public void interfacesUseL3DeviceForPppoeUplink() {
+        // pppoe 的 device 是物理口(eth1),真正带统计的是 l3_device(pppoe-wan_YD)
+        JsonObject dump = json("{\"interface\":["
+                + "{\"interface\":\"wan_YD\",\"l3_device\":\"pppoe-wan_YD\",\"device\":\"eth1\","
+                + " \"proto\":\"pppoe\",\"up\":true,"
+                + " \"ipv4-address\":[{\"address\":\"100.65.235.220\"}]}]}");
+        JsonObject devices = json("{"
+                + "\"eth1\":{\"stats\":{\"rx_bytes\":1,\"tx_bytes\":1}},"
+                + "\"pppoe-wan_YD\":{\"stats\":{\"rx_bytes\":900,\"tx_bytes\":400}}}");
+        List<com.whykangkang.wrthub.model.NetworkInterfaceInfo> list =
+                RouterApi.parseInterfaces(dump, devices);
+        assertEquals(1, list.size());
+        assertEquals("pppoe-wan_YD", list.get(0).device);
+        assertEquals(900, list.get(0).rxBytes);
+        assertEquals(400, list.get(0).txBytes);
+        assertEquals("100.65.235.220", list.get(0).ipv4);
+    }
+
+    @Test
+    public void defaultRouteIgnoresPolicyRoutingTables() {
+        // SZOP 实测:table all 会先列出 pbr_* 的默认路由,只有不带 table 的那条才算 main 表
+        String out = "default via 153.37.254.1 dev pppoe-wan_LT table pbr_wan_LT \n"
+                + "default via 100.65.0.1 dev pppoe-wan_YD table pbr_wan_YD \n"
+                + "default via 100.65.0.1 dev pppoe-wan_YD proto static \n"
+                + "10.1.1.0/24 dev br-lan scope link \n";
+        assertEquals("pppoe-wan_YD", RouterApi.parseDefaultRouteDevice(out));
+    }
+
+    @Test
+    public void defaultRouteParsingIsDefensive() {
+        assertNull(RouterApi.parseDefaultRouteDevice(null));
+        assertNull(RouterApi.parseDefaultRouteDevice(""));
+        assertNull(RouterApi.parseDefaultRouteDevice("10.1.1.0/24 dev br-lan scope link \n"));
+        // 只有策略路由表里的默认路由时,不能拿它当 main 表
+        assertNull(RouterApi.parseDefaultRouteDevice(
+                "default via 1.1.1.1 dev wg0 table pbr_x \n"));
+        assertEquals("eth0", RouterApi.parseDefaultRouteDevice("default dev eth0 \n"));
+    }
+
+    @Test
     public void wirelessParsingIncludesDisabledInterfaces() {
         Map<String, JsonObject> disabled = RouterApi.collectDisabled(json("{\"values\":{"
                 + "\"wifinet9\":{\".type\":\"wifi-iface\",\"disabled\":\"1\","

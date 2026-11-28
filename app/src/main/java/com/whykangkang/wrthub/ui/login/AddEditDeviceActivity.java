@@ -242,6 +242,7 @@ public class AddEditDeviceActivity extends AppCompatActivity {
         // 换设备必须丢掉上一台的插件/软件包检测缓存
         com.whykangkang.wrthub.api.PluginChecker.clearCache();
         com.whykangkang.wrthub.api.PackageApi.clearAllCaches();
+        com.whykangkang.wrthub.api.RouterApi.clearRouteProbeCache();
         api.login(new ApiCallback<Void>() {
             @Override
             public void onSuccess(Void result) {
@@ -283,6 +284,7 @@ public class AddEditDeviceActivity extends AppCompatActivity {
         // 地址或账号变了,上一台的检测缓存就不能用了
         com.whykangkang.wrthub.api.PluginChecker.clearCache();
         com.whykangkang.wrthub.api.PackageApi.clearAllCaches();
+        com.whykangkang.wrthub.api.RouterApi.clearRouteProbeCache();
     }
 
     private void alert(String message) {

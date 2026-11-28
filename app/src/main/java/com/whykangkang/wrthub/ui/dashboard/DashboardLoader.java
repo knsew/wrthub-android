@@ -42,7 +42,7 @@ public class DashboardLoader {
 
     public void load(Listener listener) {
         final DashboardData data = new DashboardData();
-        final AtomicInteger remaining = new AtomicInteger(7);
+        final AtomicInteger remaining = new AtomicInteger(8);
         final Runnable done = () -> {
             if (remaining.decrementAndGet() == 0) {
                 // 网速须在回调前算好(卡片重建时直接取值)
@@ -50,6 +50,21 @@ public class DashboardLoader {
                 listener.onData(data);
             }
         };
+
+        // 默认路由要在算网速之前拿到:多拨/策略路由的固件上,光看接口 dump
+        // 分不清哪个 wan_* 才是真正出口(SZOP 上 wan_LT 和 wan_YD 都声明了 0/0)。
+        RouterApi.getDefaultRouteDevice(new ApiCallback<String>() {
+            @Override
+            public void onSuccess(String device) {
+                data.wanDevice = device;
+                done.run();
+            }
+
+            @Override
+            public void onFailure(ApiError error) {
+                done.run();
+            }
+        });
 
         RouterApi.getSystemInfo(new ApiCallback<RouterInfo>() {
             @Override
@@ -168,40 +183,109 @@ public class DashboardLoader {
     }
 
     static String wanDeviceName(DashboardData data) {
-        NetworkInterfaceInfo pick = null;
-        for (NetworkInterfaceInfo i : data.interfaces) {
-            if ("wan".equals(i.name) && i.up) {
-                pick = i;
-                break;
-            }
-        }
-        if (pick == null) {
-            for (NetworkInterfaceInfo i : data.interfaces) {
-                if (i.name.startsWith("wwan") && i.up) {
-                    pick = i;
-                    break;
-                }
-            }
-        }
-        if (pick == null) {
-            for (NetworkInterfaceInfo i : data.interfaces) {
-                if (i.up && !"lan".equals(i.name) && !"loopback".equals(i.name)) {
-                    pick = i;
-                    break;
-                }
-            }
-        }
-        return pick != null ? pick.device : null;
+        NetworkInterfaceInfo pick = pickWan(data, false);
+        if (pick == null) return null;
+        return pick.device != null && !pick.device.isEmpty() ? pick.device : null;
     }
 
     /** WAN IPv4(桌面小组件用) */
     public static String wanIp(DashboardData data) {
-        for (NetworkInterfaceInfo i : data.interfaces) {
-            if ("wan".equals(i.name) && i.up && i.ipv4 != null) return i.ipv4;
+        NetworkInterfaceInfo pick = pickWan(data, true);
+        return pick != null ? pick.ipv4 : null;
+    }
+
+    /**
+     * 选出代表外网的逻辑接口。
+     * <p>
+     * 很多路由器并不存在名为 {@code wan} 的接口(常见的是 wan_YD / wan_LT / wan2 这类
+     * 多拨或自定义命名),只匹配 "wan" 会整个首页取不到 WAN。这里按命名分层打分:
+     * 精确 wan &gt; wan* / wwan* &gt; 任一在线的非 lan 接口,同层再优先有 IPv4、
+     * 有真实上行协议(pppoe/static/dhcp 等)的那个。兜底一层会跳过 wireguard 等
+     * 隧道接口,否则 VPN 接口会被误当成 WAN(既取不到 IP 也算不出网速)。
+     */
+    static NetworkInterfaceInfo pickWan(DashboardData data, boolean requireIpv4) {
+        // 第一优先:内核 main 表默认路由落在哪个设备上,那个就是 WAN。
+        // 多拨时 wan_YD / wan_YD_6 会共用同一个设备名,再挑其中有 IPv4 的那个。
+        String routed = data.wanDevice;
+        if (routed != null && !routed.isEmpty()) {
+            NetworkInterfaceInfo fallback = null;
+            for (NetworkInterfaceInfo i : data.interfaces) {
+                if (!routed.equals(i.device)) continue;
+                boolean hasIpv4 = isIpv4(i.ipv4);
+                if (requireIpv4) {
+                    if (hasIpv4) return i;
+                } else if (i.up) {
+                    return i;
+                }
+                if (fallback == null) fallback = i;
+            }
+            if (fallback != null) return fallback;
         }
+
+        NetworkInterfaceInfo best = null;
+        int bestScore = Integer.MIN_VALUE;
         for (NetworkInterfaceInfo i : data.interfaces) {
-            if (i.name.startsWith("wwan") && i.up && i.ipv4 != null) return i.ipv4;
+            int score = wanRank(i);
+            if (score < 0) continue;
+            boolean hasIpv4 = isIpv4(i.ipv4);
+            if (requireIpv4 && !hasIpv4) continue;
+            if (!requireIpv4 && (i.device == null || i.device.isEmpty())) continue;
+            if (hasIpv4) score += 1;
+            if (isUplinkProto(i.proto)) score += 1;
+            if (score > bestScore) {
+                bestScore = score;
+                best = i;
+            }
         }
-        return null;
+        return best;
+    }
+
+    /** 有些固件把 IPv6 也塞进 ipv4-address,别当 WAN IPv4 显示出去。 */
+    private static boolean isIpv4(String s) {
+        return s != null && !s.isEmpty() && s.indexOf(':') < 0;
+    }
+
+    /** 命名分层;返回负数表示不作为 WAN 候选。 */
+    private static int wanRank(NetworkInterfaceInfo i) {
+        if (i == null || !i.up || i.name == null) return -1;
+        String n = i.name;
+        if ("wan".equals(n)) return 40;
+        if (n.startsWith("wan") || n.startsWith("wwan")) return 30;
+        if ("lan".equals(n) || "loopback".equals(n)) return -1;
+        // 兜底:隧道/虚拟接口不是外网出口
+        if (isTunnel(i)) return -1;
+        return 10;
+    }
+
+    private static boolean isTunnel(NetworkInterfaceInfo i) {
+        String proto = i.proto == null ? "" : i.proto.toLowerCase();
+        if ("wireguard".equals(proto) || "ovpn".equals(proto) || "openvpn".equals(proto)
+                || "wg".equals(proto)) {
+            return true;
+        }
+        String n = i.name.toLowerCase();
+        String dev = i.device == null ? "" : i.device.toLowerCase();
+        return n.startsWith("wg") || dev.startsWith("wg") || dev.startsWith("tun")
+                || dev.startsWith("tap") || dev.startsWith("zt") || dev.startsWith("dn4t");
+    }
+
+    /** 常见「真实上行」协议,用于同层候选之间排序。 */
+    private static boolean isUplinkProto(String proto) {
+        if (proto == null) return false;
+        switch (proto.toLowerCase()) {
+            case "pppoe":
+            case "pppoa":
+            case "ppp":
+            case "static":
+            case "dhcp":
+            case "none":
+            case "manual":
+            case "qmi":
+            case "mbim":
+            case "ncm":
+                return true;
+            default:
+                return false;
+        }
     }
 }
